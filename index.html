@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#040914">
+<title>J.A.R.V.I.S.</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--c:#3de8ff;--b:#2b7bff;--p:#0a1830;--t:#e6f6ff;color-scheme:dark}
+*{box-sizing:border-box;font-family:'Chakra Petch',system-ui,sans-serif}
+html{background:#040914;color:var(--t)}
+body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
+h1{margin:6px 0;text-align:center;font-size:18px;letter-spacing:6px;color:var(--c)}
+button,select,input{font-size:16px;color:var(--t);background:var(--p);border:1px solid #1d4d80;border-radius:8px;padding:9px 4px}
+button.on{background:var(--c);color:#02121f}
+#core{flex:none;width:120px;height:120px;margin:0 auto;padding:0;position:relative;border-radius:50%;border:3px dashed var(--c);background:none;animation:spin 14s linear infinite}
+#core::before,#core::after{content:'';position:absolute;border-radius:50%}
+#core::before{inset:10px;border:6px double var(--b)}
+#core::after{inset:34px;background:radial-gradient(#fff,var(--c) 45%,#05336b);box-shadow:0 0 30px var(--c)}
+.thinking #core{animation-duration:1.5s}
+.listening #core::after{animation:pulse .8s infinite alternate}
+.speaking #core::after{animation:pulse .3s infinite alternate}
+#wave{display:flex;gap:4px;justify-content:center;align-items:center;height:26px;flex:none}
+#wave i{width:4px;height:4px;border-radius:2px;background:var(--c)}
+.listening #wave i,.speaking #wave i{animation:w .45s infinite alternate}
+#wave i:nth-child(odd){animation-delay:.2s!important}
+#wave i:nth-child(3n){animation-delay:.35s!important}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{to{transform:scale(1.35)}}
+@keyframes w{to{height:24px}}
+#status{text-align:center;color:var(--c);font-size:14px;margin-bottom:4px}
+.row{display:flex;gap:6px;margin:3px 0}
+.row>*{flex:1;min-width:0}
+#log{flex:1;min-height:0;overflow-y:auto}
+.m{margin:8px 0;padding:10px;border-radius:10px;background:var(--p);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
+.m.user{margin-left:40px;background:#123a6e}
+.m small{display:block;color:var(--c)}
+.m div button{font-size:13px;padding:4px 10px;margin:6px 6px 0 0}
+dialog{width:90%;background:var(--p);color:var(--t);border:1px solid var(--c);border-radius:12px}
+#facts button{display:block;width:100%;text-align:left;margin:4px 0}
+</style>
+</head>
+<body>
+<h1>J.A.R.V.I.S.</h1>
+<button id="core" aria-label="Tap to talk"></button>
+<div id="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="status">Sign in once, then tap the core and speak</div>
+<div class="row" id="chips"></div>
+<div class="row"><select id="model" aria-label="Model"></select></div>
+<div id="log"></div>
+<form id="f" class="row"><input id="q" placeholder="Type a message" autocomplete="off"><button style="flex:0 0 70px">Send</button></form>
+<div class="row"><button id="login">Sign in</button><button id="cmp">Compare</button><button id="mute">Voice on</button><button id="mem">Memory</button></div>
+<dialog id="dlg">
+<h3>What I remember</h3>
+<div id="facts"></div>
+<p>Say or type “Remember …” to add. Tap an item to delete it.</p>
+<button id="wipe">Delete chat history</button> <button id="close">Close</button>
+</dialog>
+<script src="https://js.puter.com/v2/"></script>
+<script>
+const $=id=>document.getElementById(id);
+const status=t=>$('status').textContent=t;
+const state=s=>document.body.className=s;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{status('This phone could not save the data.')}};
+const AI={ChatGPT:/gpt/i,Claude:/claude/i,Gemini:/gemini/i,Grok:/grok/i};
+const CHEAP=/nano|mini|lite|flash|haiku|fast|luna/i;
+let log=load('log',[]),facts=load('facts',[]),ai=load('ai','ChatGPT');
+let models=[],voice=true,compare=false,busy=false,rec=null;
+
+function options(name){
+  const ids=models.map(m=>m.id).filter(id=>AI[name].test(id)&&!/:|image|audio|tts|embed|realtime|transcri|video|imagine|moderation|oss|gemma/i.test(id));
+  return [...new Set(ids)].sort((a,b)=>CHEAP.test(b)-CHEAP.test(a)||b.localeCompare(a,undefined,{numeric:true}));
+}
+function pick(name){const o=options(name),s=load('m-'+name,'');return o.includes(s)?s:o[0]}
+function draw(){
+  $('chips').replaceChildren(...Object.keys(AI).map(n=>{
+    const b=document.createElement('button');b.textContent=n;b.className=n===ai?'on':'';
+    b.onclick=()=>{ai=n;save('ai',n);draw()};return b;
+  }));
+  const chosen=pick(ai);
+  $('model').replaceChildren(...options(ai).map(id=>new Option(id,id,false,id===chosen)));
+}
+$('model').onchange=e=>save('m-'+ai,e.target.value);
+
+function bubble(m){
+  const d=document.createElement('div');d.className='m '+m.role;
+  if(m.who){const s=document.createElement('small');s.textContent=m.who;d.append(s)}
+  d.append(m.content);
+  if(m.role==='assistant'){
+    const bar=document.createElement('div');
+    const btn=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>fn(b);bar.append(b)};
+    btn('Copy',b=>navigator.clipboard.writeText(m.content).then(()=>b.textContent='Copied'));
+    if(navigator.share)btn('Share',()=>navigator.share({text:m.content}).catch(()=>{}));
+    btn('Speak',()=>say(m.content,true));
+    d.append(bar);
+  }
+  $('log').append(d);$('log').scrollTop=1e9;
+}
+function add(role,content,who,skip){
+  const m={role,content,who,skip};log.push(m);log=log.slice(-200);save('log',log);bubble(m);
+}
+
+function say(text,force){
+  speechSynthesis.cancel();
+  if(!voice&&!force)return state('');
+  const u=new SpeechSynthesisUtterance(text.replace(/[*#`_>]/g,''));
+  const v=speechSynthesis.getVoices();
+  const british=v.find(x=>x.name.startsWith('Daniel')&&x.lang==='en-GB')||v.find(x=>x.lang==='en-GB');
+  if(british)u.voice=british;
+  u.lang='en-GB';u.rate=1.05;u.pitch=0.9;
+  u.onstart=()=>state('speaking');
+  u.onend=u.onerror=()=>state('');
+  speechSynthesis.speak(u);
+}
+function unlock(){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}
+
+async function ask(text){
+  text=text.trim();
+  if(!text||busy)return;
+  const r=text.match(/^remember(?: that)?\s+(.+)/i);
+  if(r){
+    add('user',text);facts.push(r[1]);save('facts',facts);
+    const ok='Noted. I shall remember that.';
+    add('assistant',ok,'JARVIS',true);return say(ok);
+  }
+  if(!window.puter||!puter.auth.isSignedIn()){$('q').value=text;return status('Tap Sign in first, then Send.')}
+  busy=true;state('thinking');status('Thinking…');
+  add('user',text);
+  const messages=[{role:'system',content:'You are JARVIS, a calm, sophisticated British personal assistant with dry wit. Keep answers short and natural to hear aloud unless asked for detail. You cannot yet browse the web, open files or control the phone, so never claim to. Today is '+new Date().toDateString()+'. Saved facts about the user: '+(facts.join('; ')||'none')},
+    ...log.filter(m=>!m.skip).slice(-12).map(({role,content})=>({role,content}))];
+  let answer='';
+  for(const name of compare?Object.keys(AI):[ai]){
+    try{
+      const model=pick(name);
+      if(!model)throw new Error('no model is available right now');
+      const res=await puter.ai.chat(messages,{model});
+      let c=res.message.content;
+      if(Array.isArray(c))c=c.map(p=>p.text||'').join('');
+      add('assistant',c,name+' ('+model+')',compare&&name!==ai);
+      answer=c;
+    }catch(e){
+      add('assistant',name+' could not answer: '+(e?.error?.message||e?.message||'unknown error')+'. Your free Puter allowance may be used up.','System',true);
+    }
+  }
+  busy=false;state('');status('Tap the core and speak');
+  if(answer&&!compare)say(answer);
+}
+
+$('core').onclick=()=>{
+  if(rec)return rec.stop();
+  speechSynthesis.cancel();unlock();
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR)return status('No voice input here. Use the mic on your keyboard.');
+  let heard='';
+  rec=new SR();rec.lang='en-US';rec.interimResults=true;
+  rec.onresult=e=>{heard=[...e.results].map(x=>x[0].transcript).join('');status(heard)};
+  rec.onerror=e=>status('Mic problem ('+e.error+'). Use Safari, turn on Dictation and allow the mic.');
+  rec.onend=()=>{rec=null;state('');if(heard)ask(heard)};
+  state('listening');status('Listening…');rec.start();
+};
+$('f').onsubmit=e=>{
+  e.preventDefault();if(busy)return;
+  unlock();const t=$('q').value;$('q').value='';$('q').blur();ask(t);
+};
+$('login').onclick=async()=>{
+  try{await puter.auth.signIn();$('login').textContent='Signed in';status('Signed in. Tap the core and speak.')}
+  catch{status('Sign in did not finish. Allow pop-ups and try again.')}
+};
+$('cmp').onclick=()=>{compare=!compare;$('cmp').classList.toggle('on',compare)};
+$('mute').onclick=()=>{voice=!voice;speechSynthesis.cancel();state('');$('mute').textContent=voice?'Voice on':'Voice off'};
+function showFacts(){
+  $('facts').replaceChildren(...facts.map((f,i)=>{
+    const b=document.createElement('button');b.textContent='✕ '+f;
+    b.onclick=()=>{facts.splice(i,1);save('facts',facts);showFacts()};return b;
+  }));
+  if(!facts.length)$('facts').textContent='Nothing saved yet.';
+}
+$('mem').onclick=()=>{showFacts();$('dlg').showModal()};
+$('close').onclick=()=>$('dlg').close();
+$('wipe').onclick=()=>{if(confirm('Delete all chat history?')){log=[];save('log',log);$('log').replaceChildren()}};
+
+log.forEach(bubble);
+draw();
+if(window.puter){
+  if(puter.auth.isSignedIn())$('login').textContent='Signed in';
+  puter.ai.listModels().then(list=>{models=list;draw()}).catch(()=>status('Could not load the AI models. Reload the page.'));
+}else status('Could not reach Puter. Check your internet and reload.');
+</script>
+</body>
+</html>
